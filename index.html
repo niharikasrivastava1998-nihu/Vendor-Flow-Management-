@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>VendorFlow Master | Admin & Vendor</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.1/package/dist/xlsx.full.min.js"></script>
+</head>
+<body class="bg-gray-50 text-gray-900 font-sans">
+
+    <nav class="bg-indigo-900 text-white px-6 py-2 flex justify-end gap-6 text-[10px] font-black uppercase tracking-widest shadow-inner">
+        <button onclick="switchView('admin')" class="hover:text-indigo-300">ADMIN CONTROL</button>
+        <button onclick="switchView('vendor')" class="hover:text-indigo-300">VENDOR PORTAL</button>
+    </nav>
+
+    <header class="bg-white border-b border-gray-200 px-6 py-5 sticky top-0 z-40 shadow-sm">
+        <div class="max-w-7xl mx-auto flex flex-col md:flex-row justify-between items-center gap-4">
+            <h1 id="dashboard-title" class="text-2xl font-black text-indigo-600 tracking-tighter">ADMIN MASTER</h1>
+            
+            <div class="flex flex-1 max-w-md w-full gap-2">
+                <input type="text" id="search-bar" oninput="handleSearch()" placeholder="Search project or vendor..." class="flex-1 border-2 border-gray-100 rounded-xl px-4 py-2 text-sm focus:border-indigo-500 outline-none transition-all">
+            </div>
+
+            <div class="flex gap-2">
+                <button id="export-btn" onclick="exportToExcel()" class="bg-emerald-500 text-white px-5 py-2 rounded-xl text-sm font-bold hover:bg-emerald-600 transition">EXPORT</button>
+                <button id="add-btn" onclick="toggleModal()" class="bg-indigo-600 text-white px-5 py-2 rounded-xl text-sm font-bold hover:bg-indigo-700 shadow-md transition">+ NEW</button>
+            </div>
+        </div>
+    </header>
+
+    <main class="max-w-7xl mx-auto p-6 space-y-8">
+        
+        <section id="finance-summary" class="grid grid-cols-1 md:grid-cols-3 gap-4">
+            </section>
+
+        <div id="project-container" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            </div>
+    </main>
+
+    <div id="modal" class="hidden fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+        <div class="bg-white rounded-3xl w-full max-w-md p-8 shadow-2xl">
+            <h2 class="text-xl font-black mb-4 text-gray-800">Assign New Work</h2>
+            <form id="project-form" class="space-y-3">
+                <input type="text" id="p-name" placeholder="Project Name" class="w-full border rounded-xl p-3 text-sm" required>
+                <input type="text" id="p-vendor" placeholder="Vendor Name (A, B, or C)" class="w-full border rounded-xl p-3 text-sm" required>
+                <input type="number" id="p-cost" placeholder="Project Cost (Earnings)" class="w-full border rounded-xl p-3 text-sm" required>
+                <input type="email" id="p-email" placeholder="Vendor Email" class="w-full border rounded-xl p-3 text-sm" required>
+                <input type="datetime-local" id="p-deadline" class="w-full border rounded-xl p-3 text-sm" required>
+                <input type="url" id="p-link" placeholder="Asset Link (Drive/Dropbox)" class="w-full border rounded-xl p-3 text-sm">
+                
+                <div class="flex gap-2 pt-4">
+                    <button type="button" onclick="toggleModal()" class="flex-1 py-3 border rounded-xl text-sm font-bold">Cancel</button>
+                    <button type="submit" class="flex-1 bg-indigo-600 text-white py-3 rounded-xl text-sm font-bold">Assign Task</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <script>
+        // --- 1. FIREBASE CONFIG ---
+        const firebaseConfig = {
+            apiKey: "AIzaSyCwAgdMQcaX91d98IGRZEmUcaD-54lqdDw",
+            authDomain: "webapp-97f44.firebaseapp.com",
+            projectId: "webapp-97f44",
+            storageBucket: "webapp-97f44.firebasestorage.app",
+            messagingSenderId: "907600719303",
+            appId: "1:907600719303:web:afa1d010eb867d652a3de2",
+            databaseURL: "https://webapp-97f44-default-rtdb.asia-southeast1.firebasedatabase.app" 
+        };
+
+        firebase.initializeApp(firebaseConfig);
+        const db = firebase.database();
+        let allData = {};
+        let currentView = 'admin';
+        let searchQuery = "";
+
+        // --- 2. UI HELPERS ---
+        function toggleModal() { document.getElementById('modal').classList.toggle('hidden'); }
+
+        function switchView(view) {
+            currentView = view;
+            document.getElementById('dashboard-title').innerText = view === 'admin' ? "ADMIN MASTER" : "VENDOR PORTAL";
+            document.getElementById('add-btn').style.display = view === 'admin' ? 'block' : 'none';
+            document.getElementById('export-btn').style.display = view === 'admin' ? 'block' : 'none';
+            document.getElementById('finance-summary').style.display = view === 'admin' ? 'grid' : 'none';
+            renderUI();
+        }
+
+        function handleSearch() {
+            searchQuery = document.getElementById('search-bar').value.toLowerCase();
+            renderUI();
+        }
+
+        // --- 3. DATABASE OPERATIONS ---
+        document.getElementById('project-form').onsubmit = function(e) {
+            e.preventDefault();
+            const data = {
+                projectName: document.getElementById('p-name').value,
+                vendorName: document.getElementById('p-vendor').value.toUpperCase(),
+                cost: parseFloat(document.getElementById('p-cost').value),
+                vendorEmail: document.getElementById('p-email').value,
+                expectedDelivery: document.getElementById('p-deadline').value,
+                assetLink: document.getElementById('p-link').value || "",
+                status: "Ongoing",
+                timestamp: Date.now()
+            };
+            db.ref('projects').push(data).then(() => { toggleModal(); this.reset(); });
+        };
+
+        function updateField(key, field, val) { db.ref('projects/' + key).update({ [field]: val }); }
+        function deleteProj(key) { if(confirm("Delete this?")) db.ref('projects/' + key).remove(); }
+
+        // --- 4. EXCEL EXPORT (Multi-Sheet) ---
+        function exportToExcel() {
+            if (!allData) return;
+            const wb = XLSX.utils.book_new();
+            const summary = Object.values(allData).map(p => ({
+                "Project": p.projectName, "Vendor": p.vendorName, "Cost": p.cost, "Status": p.status, "Deadline": p.expectedDelivery
+            }));
+            XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(summary), "All Projects");
+            
+            const vendors = [...new Set(Object.values(allData).map(p => p.vendorName))];
+            vendors.forEach(v => {
+                const filtered = Object.values(allData).filter(p => p.vendorName === v).map(p => ({
+                    "Project": p.projectName, "Cost": p.cost, "Status": p.status, "Link": p.assetLink
+                }));
+                XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(filtered), v.substring(0,30));
+            });
+            XLSX.writeFile(wb, `VendorFlow_Monthly_Report.xlsx`);
+        }
+
+        // --- 5. RENDER ENGINE ---
+        function renderUI() {
+            const container = document.getElementById('project-container');
+            const financeContainer = document.getElementById('finance-summary');
+            container.innerHTML = '';
+            financeContainer.innerHTML = '';
+            
+            if(!allData) return;
+
+            const vendorStats = {};
+
+            Object.keys(allData).forEach(key => {
+                const p = allData[key];
+                
+                // Track stats for finance
+                if(!vendorStats[p.vendorName]) vendorStats[p.vendorName] = { count: 0, earnings: 0 };
+                vendorStats[p.vendorName].count++;
+                vendorStats[p.vendorName].earnings += p.cost;
+
+                // Search filter
+                if(p.projectName.toLowerCase().includes(searchQuery) || p.vendorName.toLowerCase().includes(searchQuery)) {
+                    const card = `
+                    <div class="bg-white p-6 rounded-3xl shadow-sm border border-gray-100 flex flex-col gap-4 hover:shadow-lg transition-all">
+                        <div class="flex justify-between items-start">
+                            <h3 class="font-black text-gray-800 text-sm uppercase leading-tight">${p.projectName}</h3>
+                            <span class="text-[9px] font-black px-2 py-1 rounded-full ${p.status === 'Completed' ? 'bg-emerald-100 text-emerald-600' : 'bg-amber-100 text-amber-600'}">${p.status}</span>
+                        </div>
+                        <div class="flex items-center gap-2 text-xs font-bold text-gray-400 uppercase">
+                            <span>Vendor ${p.vendorName}</span>
+                            <span class="text-indigo-600">₹${p.cost}</span>
+                        </div>
+                        <div class="bg-gray-50 p-4 rounded-2xl border border-gray-100">
+                             ${p.assetLink ? `<a href="${p.assetLink}" target="_blank" class="text-indigo-600 text-xs font-black truncate block">🔗 OPEN DRIVE FOLDER</a>` : `<span class="text-gray-300 text-[10px] italic">No assets linked</span>`}
+                        </div>
+                        <div class="mt-auto pt-4 border-t border-dashed flex justify-between items-center">
+                            ${currentView === 'vendor' ? `
+                                <select onchange="updateField('${key}', 'status', this.value)" class="flex-1 text-[10px] font-bold border-none bg-transparent outline-none cursor-pointer">
+                                    <option value="Ongoing" ${p.status === 'Ongoing' ? 'selected' : ''}>ONGOING</option>
+                                    <option value="Completed" ${p.status === 'Completed' ? 'selected' : ''}>COMPLETED</option>
+                                </select>
+                            ` : `
+                                <button onclick="deleteProj('${key}')" class="text-red-400 text-[10px] font-black hover:text-red-600 transition">DELETE</button>
+                                <span class="text-[9px] font-bold text-gray-300">${new Date(p.expectedDelivery).toLocaleDateString()}</span>
+                            `}
+                        </div>
+                    </div>`;
+                    container.insertAdjacentHTML('beforeend', card);
+                }
+            });
+
+            // Render Finance Cards
+            Object.keys(vendorStats).forEach(v => {
+                const statCard = `
+                <div class="bg-white p-5 rounded-2xl border border-gray-100 shadow-sm flex flex-col gap-1">
+                    <p class="text-[10px] font-black text-gray-400 uppercase tracking-widest">Vendor ${v}</p>
+                    <div class="flex justify-between items-end">
+                        <h4 class="text-2xl font-black text-indigo-600">₹${vendorStats[v].earnings}</h4>
+                        <span class="text-[10px] font-bold text-gray-400">${vendorStats[v].count} Tasks</span>
+                    </div>
+                </div>`;
+                financeContainer.insertAdjacentHTML('beforeend', statCard);
+            });
+        }
+
+        db.ref('projects').on('value', (snap) => {
+            allData = snap.val();
+            renderUI();
+        });
+
+        switchView('admin');
+    </script>
+</body>
+</html>
